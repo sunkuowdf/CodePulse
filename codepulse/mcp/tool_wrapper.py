@@ -63,13 +63,21 @@ def _json_type_to_python(json_type: str) -> type:
     return mapping.get(json_type, str)
 
 
+def _get_input_schema(tool_def: mcp_types.Tool) -> dict[str, Any]:
+    schema = getattr(tool_def, "input_schema", None)
+    if schema is None:
+        schema = getattr(tool_def, "inputSchema", None)
+    return schema or {}
+
+
 def _extract_text(content: list[Any]) -> str:
     parts: list[str] = []
     for block in content:
         if isinstance(block, mcp_types.TextContent):
             parts.append(block.text)
         elif isinstance(block, mcp_types.ImageContent):
-            parts.append(f"[image: {block.mimeType}]")
+            mime = getattr(block, "mime_type", None) or getattr(block, "mimeType", "unknown")
+            parts.append(f"[image: {mime}]")
         elif isinstance(block, mcp_types.EmbeddedResource):
             resource = block.resource
             if hasattr(resource, "text"):
@@ -95,7 +103,7 @@ class MCPToolWrapper(Tool):
         self.is_concurrency_safe = False
         self.should_defer = True
         self.params_model = _build_params_model(
-            tool_def.name, tool_def.inputSchema
+            tool_def.name, _get_input_schema(tool_def)
         )
 
     @property
@@ -112,14 +120,14 @@ class MCPToolWrapper(Tool):
         后者只保留顶层类型（object 塌成 dict、array 塌成 list），嵌套结构和
         数组元素类型都丢了。
         """
-        return self._tool_def.inputSchema or {}
+        return _get_input_schema(self._tool_def)
 
 
     def get_schema(self) -> dict[str, Any]:
         return {
             "name": self.name,
             "description": self.description,
-            "input_schema": self._tool_def.inputSchema,
+            "input_schema": _get_input_schema(self._tool_def),
         }
 
 
@@ -152,4 +160,7 @@ class MCPToolWrapper(Tool):
             )
 
         text = _extract_text(result.content)
-        return ToolResult(output=text, is_error=bool(result.isError))
+        is_err = getattr(result, "is_error", None)
+        if is_err is None:
+            is_err = getattr(result, "isError", False)
+        return ToolResult(output=text, is_error=bool(is_err))
